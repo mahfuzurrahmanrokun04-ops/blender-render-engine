@@ -1,0 +1,235 @@
+name: Render core (reusable)
+
+# এই ফাইল Main ও Test দুই render workflow-এর সাধারণ লজিক। একই কোড দুই জায়গায় নকল করা হয়নি।
+# নিজে থেকে চলে না — render-main.yml / render-test.yml এটাকে ডাকে।
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      engine:
+        type: string
+        default: auto
+      compare:
+        type: string
+        default: "0"
+      shards:
+        type: string
+        default: "6"
+    secrets:
+      PRIVATE_REPO:
+        required: true
+      PRIVATE_REPO_TOKEN:
+        required: true
+      GEMINI_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_VERSION: "5.3.0"
+  PYTHONUNBUFFERED: "1"
+  SCENE_TIMEOUT_SECONDS: "3600"
+  MAX_REPAIR_ROUNDS: "2"
+
+jobs:
+  prepare:
+    name: Prepare (package, Blender, engine test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      engine: ${{ steps.engine.outputs.engine }}
+      mode: ${{ steps.fetch.outputs.mode }}
+      already_done: ${{ steps.fetch.outputs.already_done }}
+    env:
+      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      ENGINE_POLICY: ${{ inputs.engine }}
+      COMPARE: ${{ inputs.compare }}
+      SHARDS: ${{ inputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: System packages (ffmpeg, Bengali fonts, virtual display, GL libs)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              ffmpeg xvfb libxi6 libxrender1 libgl1 libgl1-mesa-dri libegl1 libxxf86vm1 libxfixes3 libxrandr2 \
+              libxkbcommon0 libsm6 libxinerama1 libxcursor1 mesa-vulkan-drivers \
+              fonts-noto-core fonts-noto-extra libraqm0 libfribidi0 && break
+            sleep 15
+          done
+          fc-cache -f
+          ffmpeg -version | head -1
+
+      - name: Python packages
+        run: pip install -r requirements.txt
+
+      - name: Download package from the private repository and verify it
+        id: fetch
+        run: python -m render_server.fetch_package --release-tag "$RELEASE_TAG" --out "$RUNNER_TEMP/job"
+
+      - name: Restore Blender cache (optional; installer works without it)
+        if: steps.fetch.outputs.already_done != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-cache
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64
+
+      - name: Install official Blender from blender.org
+        if: steps.fetch.outputs.already_done != 'true'
+        run: python -m render_server.install_blender --dest ~/blender-cache
+
+      - name: Detect hardware and test render engines
+        id: engine
+        if: steps.fetch.outputs.already_done != 'true'
+        run: |
+          python -m render_server.detect_engine --blender "$BLENDER_EXE" --package "$RUNNER_TEMP/job/package" \
+            --work "$RUNNER_TEMP/engine_work" --policy "$ENGINE_POLICY" --compare "$COMPARE" \
+            --out "$RUNNER_TEMP/engine/engine_report.json" --upload-tag "$RELEASE_TAG"
+
+      - name: Plan scene shards (already finished scenes are skipped)
+        id: plan
+        env:
+          ALREADY_DONE: ${{ steps.fetch.outputs.already_done }}
+          JOB_MODE: ${{ steps.fetch.outputs.mode }}
+        run: |
+          if [ "$ALREADY_DONE" = "true" ]; then
+            echo 'matrix={"include":[{"shard":1,"scenes":""}]}' >> "$GITHUB_OUTPUT"
+          else
+            python -m render_server.plan_shards --package "$RUNNER_TEMP/job/package" --release-tag "$RELEASE_TAG" \
+              --shards "$SHARDS" --mode "$JOB_MODE"
+          fi
+
+  render:
+    name: Render shard ${{ matrix.shard }}
+    needs: prepare
+    if: needs.prepare.outputs.already_done != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # ঐচ্ছিক: সিনের কোডে ছোট ভুল হলে নিজে ঠিক করার জন্য
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      ENGINE: ${{ needs.prepare.outputs.engine }}
+      SCENES: ${{ matrix.scenes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: System packages
+        if: matrix.scenes != ''
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              ffmpeg xvfb libxi6 libxrender1 libgl1 libgl1-mesa-dri libegl1 libxxf86vm1 libxfixes3 libxrandr2 \
+              libxkbcommon0 libsm6 libxinerama1 libxcursor1 mesa-vulkan-drivers \
+              fonts-noto-core fonts-noto-extra libraqm0 libfribidi0 && break
+            sleep 15
+          done
+          fc-cache -f
+
+      - name: Python packages
+        if: matrix.scenes != ''
+        run: pip install -r requirements.txt
+
+      - name: Download package again (each job fetches it privately; nothing is shared through public artifacts)
+        if: matrix.scenes != ''
+        run: python -m render_server.fetch_package --release-tag "$RELEASE_TAG" --out "$RUNNER_TEMP/job"
+
+      - name: Restore Blender cache
+        if: matrix.scenes != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/blender-cache
+          key: blender-5.3.0-linux-x64
+
+      - name: Install official Blender
+        if: matrix.scenes != ''
+        run: python -m render_server.install_blender --dest ~/blender-cache
+
+      - name: Render scenes of this shard with Blender, upload each finished scene
+        if: matrix.scenes != ''
+        run: |
+          python -m render_server.render_shard --blender "$BLENDER_EXE" --package "$RUNNER_TEMP/job/package" \
+            --scenes "$SCENES" --engine "$ENGINE" --work "$RUNNER_TEMP/render" --release-tag "$RELEASE_TAG"
+
+  finish:
+    name: Assemble final MP4 and send it back
+    needs: [prepare, render]
+    if: needs.prepare.outputs.already_done != 'true' && needs.render.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: System packages (ffmpeg + Bengali fonts)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              ffmpeg fonts-noto-core fonts-noto-extra libraqm0 libfribidi0 && break
+            sleep 15
+          done
+          fc-cache -f
+
+      - name: Python packages
+        run: pip install -r requirements.txt
+
+      - name: Download package
+        run: python -m render_server.fetch_package --release-tag "$RELEASE_TAG" --out "$RUNNER_TEMP/job"
+
+      - name: Final assembly (voice + captions + video), verify, upload, notify private repository
+        run: python -m render_server.finish --package "$RUNNER_TEMP/job/package" --job "$RUNNER_TEMP/job/job.json" --release-tag "$RELEASE_TAG" --work "$RUNNER_TEMP/finish"
+
+  report-failure:
+    name: Save failure note
+    needs: [prepare, render, finish]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python -m render_server.report_failure --release-tag "$RELEASE_TAG" --stage "prepare/render/finish"
