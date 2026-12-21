@@ -16,7 +16,7 @@ on:
         default: "0"
       shards:
         type: string
-        default: "6"
+        default: "auto"
     secrets:
       PRIVATE_REPO:
         required: true
@@ -31,7 +31,7 @@ permissions:
 env:
   BLENDER_VERSION: "5.3.0"
   PYTHONUNBUFFERED: "1"
-  SCENE_TIMEOUT_SECONDS: "3600"
+  SCENE_TIMEOUT_SECONDS: "19000"   # render_shard.py প্রতি সিনের আসল সময়-সীমা নিজে বসায়; এটা শুধু ভরসার মান
   MAX_REPAIR_ROUNDS: "2"
 
 jobs:
@@ -120,7 +120,7 @@ jobs:
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 18
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
       PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
