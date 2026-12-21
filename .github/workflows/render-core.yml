@@ -16,7 +16,7 @@ on:
         default: "0"
       shards:
         type: string
-        default: "auto"
+        default: "18"
     secrets:
       PRIVATE_REPO:
         required: true

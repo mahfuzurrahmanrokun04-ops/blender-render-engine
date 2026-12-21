@@ -19,9 +19,9 @@ on:
         type: choice
         options: [auto, cycles-cpu, eevee, cycles-gpu]
       shards:
-        description: "auto = প্রতি সিনে একটি Job (সুপারিশ; একসাথে সর্বোচ্চ ১৮টি চলে); চাইলে সংখ্যা দিন"
+        description: "Job সংখ্যা: 18 (ডিফল্ট) বা 16; সিন কম হলে নিজে কমে যায়"
         required: true
-        default: "auto"
+        default: "18"
         type: string
 
 permissions:
@@ -38,5 +38,5 @@ jobs:
       release_tag: ${{ inputs.release_tag || github.event.client_payload.release_tag }}
       engine: ${{ inputs.engine || 'auto' }}
       compare: "0"
-      shards: ${{ inputs.shards || 'auto' }}
+      shards: ${{ inputs.shards || '18' }}
     secrets: inherit
