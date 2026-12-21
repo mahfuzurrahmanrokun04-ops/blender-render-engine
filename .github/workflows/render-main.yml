@@ -1,0 +1,42 @@
+name: Render main video
+
+# Private repo (fb-auto-post) প্যাকেজ তৈরি করে এই workflow চালু করে (event: render-main)।
+# হাতে চালাতে চাইলে: Actions > "Render main video" > Run workflow > release_tag দিন
+# (ব্যর্থ হলে একই release_tag দিয়ে আবার চালালে শেষ-হওয়া সিন বাদ দিয়ে বাকিটা রেন্ডার হয়)।
+on:
+  repository_dispatch:
+    types: [render-main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Private repo-র Release tag, যেমন render-job-20261220-110000-ab12cd34"
+        required: true
+        type: string
+      engine:
+        description: "auto = Hardware দেখে নিজে বেছে নেবে (সুপারিশ)"
+        required: true
+        default: auto
+        type: choice
+        options: [auto, cycles-cpu, eevee, cycles-gpu]
+      shards:
+        description: "কয়টি Job-এ সিন ভাগ হবে (বেশি = দ্রুত, কিন্তু একসাথে বেশি Runner)"
+        required: true
+        default: "6"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ inputs.release_tag || github.event.client_payload.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    uses: ./.github/workflows/render-core.yml
+    with:
+      release_tag: ${{ inputs.release_tag || github.event.client_payload.release_tag }}
+      engine: ${{ inputs.engine || 'auto' }}
+      compare: "0"
+      shards: ${{ inputs.shards || '6' }}
+    secrets: inherit

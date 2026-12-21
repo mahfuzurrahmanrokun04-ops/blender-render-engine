@@ -1,0 +1,25 @@
+name: Self test (code only, no secrets, no rendering)
+
+# এই repo-র নিজের কোডের unit test। কোনো Secret লাগে না, Private repo ছোঁয় না।
+# Fork/PR থেকে চললেও Secret পায় না (শুধু contents: read)।
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v

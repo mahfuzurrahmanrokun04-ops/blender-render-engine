@@ -1,0 +1,36 @@
+name: Render test video (2-3 sec)
+
+# Private repo-র "Render Test" workflow ৩ সেকেন্ডের Test Package বানিয়ে এটা চালু করে (event: render-test)।
+# Main ও Test একই render-core.yml ব্যবহার করে: একই Blender, একই runtime, একই assemble।
+on:
+  repository_dispatch:
+    types: [render-test]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Private repo-র Test Release tag, যেমন render-test-20261220-110000-ab12cd34"
+        required: true
+        type: string
+      engine:
+        description: "auto = নিজে বেছে নেবে"
+        required: true
+        default: auto
+        type: choice
+        options: [auto, cycles-cpu, eevee, cycles-gpu]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ inputs.release_tag || github.event.client_payload.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    uses: ./.github/workflows/render-core.yml
+    with:
+      release_tag: ${{ inputs.release_tag || github.event.client_payload.release_tag }}
+      engine: ${{ inputs.engine || github.event.client_payload.engine || 'auto' }}
+      compare: ${{ github.event.client_payload.compare || '1' }}
+      shards: "1"
+    secrets: inherit
