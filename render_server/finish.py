@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -103,8 +104,10 @@ def main() -> int:
 
     out = work / "final" / "rendered_video.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
+    fonts = Path(__file__).resolve().parent / "fonts"      # এই রিপোর ওপেন-লাইসেন্স (OFL) Noto ফন্ট — বাংলা ক্যাপশনের জন্য
+    env = dict(os.environ, CAPTION_FONT=str(fonts / "NotoSansBengali-Bold.ttf"), CAPTION_FONT_LATIN=str(fonts / "NotoSans-Bold.ttf"))
     subprocess.run([sys.executable, str(package / "runtime" / "assemble.py"), "--package", str(package),
-                    "--scenes", str(scenes), "--out", str(out)], check=True, timeout=7200)
+                    "--scenes", str(scenes), "--out", str(out)], check=True, timeout=7200, env=env)
     ver_path = out.with_suffix(".verification.json")
     verification = json.loads(ver_path.read_text(encoding="utf-8"))
     verification.update({"sha256": ghapi.sha256_file(out), "bytes": out.stat().st_size, "job_id": job.get("job_id")})

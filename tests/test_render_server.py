@@ -112,3 +112,34 @@ class PackageValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GovernorTests(unittest.TestCase):
+    def setUp(self):
+        from render_server import render_shard
+        self.rs = render_shard
+
+    def test_plenty_of_time_keeps_full_quality(self):
+        self.assertEqual(self.rs.choose_samples(frames_left=200, hours_left=5.0, tref=10.0, base=32), 32)
+
+    def test_tight_time_lowers_samples_but_never_below_floor(self):
+        s = self.rs.choose_samples(frames_left=500, hours_left=5.0, tref=60.0, base=32)
+        self.assertLess(s, 32)
+        self.assertGreaterEqual(s, 8)
+        self.assertEqual(self.rs.choose_samples(frames_left=5000, hours_left=1.0, tref=100.0, base=32), 8)
+
+    def test_chosen_samples_fit_the_budget_when_possible(self):
+        frames, hours, tref = 400, 5.0, 45.0
+        s = self.rs.choose_samples(frames, hours, tref, 32)
+        self.assertLessEqual(frames * self.rs.per_frame_seconds(tref, s, 32), hours * 3600 * self.rs.SAFETY)
+
+    def test_respects_project_ceiling(self):
+        self.assertEqual(self.rs.choose_samples(10, 5.0, 1.0, base=16), 16)
+
+
+class AutoShardTests(unittest.TestCase):
+    def test_auto_shards(self):
+        self.assertEqual(plan_shards.auto_shards(1), 1)
+        self.assertEqual(plan_shards.auto_shards(18), 18)
+        self.assertEqual(plan_shards.auto_shards(22), 22)      # প্রতি সিনে একটি Job (একসাথে চলে max-parallel পর্যন্ত)
+        self.assertEqual(plan_shards.auto_shards(60), 30)      # ৩৬-এর বেশি হলে ২ সিন করে

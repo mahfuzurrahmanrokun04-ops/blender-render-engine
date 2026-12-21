@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List
 
 REQUIRED_RUNTIME = ("blender_runner.py", "orchestrate.py", "repair.py", "scene_validate.py",
-                    "scene_rules.py", "gemini_rest.py", "assemble.py")
+                    "scene_rules.py", "gemini_rest.py", "assemble.py", "caption_render.py")
 REQUIRED_FILES = ("manifest.json", "project.json", "visual_plan.json", "captions.ass", "voice/narration.wav")
 SECRET_PATTERNS = [re.compile(p) for p in (
     r"AIza[0-9A-Za-z_\-]{30,}", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b",
