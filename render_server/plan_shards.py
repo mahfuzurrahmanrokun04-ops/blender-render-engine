@@ -63,12 +63,32 @@ def build_matrix(plan: dict, done: List[int], shards: int, fps: int = 30) -> dic
     return {"include": include}
 
 
+def uniform_samples(matrix: dict, report_path: str, package: Path, budget_h: float = 4.9) -> int:
+    """সবচেয়ে ভারী Shard ৬ ঘণ্টার সীমায় ধরবে এমন সর্বোচ্চ samples — সব Shard-এ একই, যাতে ভিডিওর সব দৃশ্যের মান সমান থাকে।
+    প্রকৃত সিনের প্রতি-ফ্রেম সময় engine_report.json-এর scene_trials থেকে; না থাকলে 0 (প্রতি Shard নিজে মেপে ঠিক করবে)।"""
+    try:
+        rep = json.loads(Path(report_path).read_text(encoding="utf-8"))
+        eng = rep.get("engine", "")
+        spf = float(rep["scene_trials"][eng]["seconds_per_frame"])
+        project = json.loads((package / "project.json").read_text(encoding="utf-8"))
+        base = int(project.get("cycles_samples", 32))
+        heaviest = max(int(r.get("frames", 0)) for r in matrix["include"])
+        if not eng.startswith("cycles") or heaviest <= 0:
+            return 0
+        from .render_shard import choose_samples
+        return choose_samples(heaviest, budget_h, spf, base)
+    except Exception as exc:
+        print("uniform samples: not computed (", exc, ")", flush=True)
+        return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", required=True)
     ap.add_argument("--release-tag", required=True)
     ap.add_argument("--shards", default="18")
     ap.add_argument("--mode", default="main")
+    ap.add_argument("--engine-report", default="")
     args = ap.parse_args()
     plan = json.loads((Path(args.package) / "visual_plan.json").read_text(encoding="utf-8"))
     repo, token = ghapi.repo_and_token()
@@ -85,6 +105,9 @@ def main() -> int:
     rows = ["### Render shard plan", "| shard | scenes | frames | expected video s | outputs |", "|---|---|---|---|---|"] + \
            [f"| {m['shard']} | {m['scenes'] or '-'} | {m.get('frames', 0)} | {m.get('expected_seconds', 0)} | {m.get('outputs', '')} |" for m in matrix["include"]]
     ghapi.summary("\n".join(rows))
+    samples = uniform_samples(matrix, args.engine_report, Path(args.package))
+    ghapi.set_output("samples", str(samples))
+    ghapi.summary(f"**Uniform Cycles samples for every shard: {samples or 'project default'}** (chosen from the heaviest shard so all scenes keep the same quality)")
     ghapi.set_output("matrix", json.dumps(matrix, separators=(",", ":")))
     ghapi.set_output("shard_count", str(len(matrix["include"])))
     return 0

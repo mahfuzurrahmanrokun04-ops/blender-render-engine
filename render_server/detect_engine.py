@@ -181,6 +181,11 @@ def main() -> int:
             for b in names[i + 1:]:
                 trials[a].setdefault("diff_vs", {})[b] = image_diff(out.parent / trials[a]["image"], out.parent / trials[b]["image"])
 
+    if not trials and os.getenv("MEASURE_SPF", "1") == "1":      # প্রকৃত সিনের প্রতি-ফ্রেম সময় মাপা (সব Shard-এ একই মান বাছতে লাগে)
+        for eng in ("cycles-cpu", "cycles-gpu"):
+            if eng in probes and probes[eng].get("ok"):
+                trials[eng] = scene_trial(orch, blender, runner, package, work, eng, first, int(os.getenv("COMPARE_FRAMES", "4")), out.parent)
+                print("speed trial", eng, json.dumps({k: trials[eng].get(k) for k in ("ok", "seconds", "seconds_per_frame", "error")}), flush=True)
     decision = decide(hw, forced, probes, trials)
     report = {"blender": version, "hardware": hw, "policy": forced or "auto", "probes": probes, "scene_trials": trials, **decision}
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

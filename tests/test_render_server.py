@@ -169,3 +169,27 @@ class ShardMetadataTests(unittest.TestCase):
         m = plan_shards.build_matrix(plan, [1, 2], plan_shards.auto_shards(3), 30)["include"]
         self.assertEqual(len(m), 3)
         self.assertEqual(sorted(x for r in m for x in r["scenes"].split(",")), ["3", "4", "5"])
+
+
+class UniformSamplesTests(unittest.TestCase):
+    def _report(self, spf):
+        import tempfile, json as _j
+        d = Path(tempfile.mkdtemp())
+        (d / "r.json").write_text(_j.dumps({"engine": "cycles-cpu", "scene_trials": {"cycles-cpu": {"seconds_per_frame": spf}}}))
+        (d / "project.json").write_text(_j.dumps({"cycles_samples": 32}))
+        return d
+
+    def test_heavier_shard_gives_lower_but_uniform_samples(self):
+        d = self._report(85.2)
+        few = plan_shards.uniform_samples({"include": [{"frames": 205}]}, str(d / "r.json"), d)
+        many = plan_shards.uniform_samples({"include": [{"frames": 410}]}, str(d / "r.json"), d)
+        self.assertGreater(few, many)
+        self.assertGreaterEqual(many, 8)
+
+    def test_missing_report_returns_zero(self):
+        d = self._report(10)
+        self.assertEqual(plan_shards.uniform_samples({"include": [{"frames": 100}]}, str(d / "nope.json"), d), 0)
+
+    def test_ceiling_is_respected(self):
+        from render_server import render_shard
+        self.assertEqual(render_shard.choose_samples(10, 5.0, 1.0, 32, ceiling=16), 16)

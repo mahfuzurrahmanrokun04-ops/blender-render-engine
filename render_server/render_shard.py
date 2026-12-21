@@ -30,10 +30,11 @@ def per_frame_seconds(tref: float, samples: int, base: int) -> float:
     return tref * (FIXED_SHARE + (1 - FIXED_SHARE) * samples / float(base))
 
 
-def choose_samples(frames_left: int, hours_left: float, tref: float, base: int) -> int:
+def choose_samples(frames_left: int, hours_left: float, tref: float, base: int, ceiling: int = 0) -> int:
     """বাকি ফ্রেমগুলো বাকি সময়ে (৮৮% বাজেটে) শেষ হবে এমন সবচেয়ে বেশি samples বাছে; কিছুতেই না হলে সর্বনিম্ন।"""
     allowed = max(0.0, hours_left * 3600 * SAFETY)
-    ladder = [x for x in SAMPLE_LADDER if x <= base] or [base]
+    top = min(base, ceiling) if ceiling else base
+    ladder = [x for x in SAMPLE_LADDER if x <= top] or [min(SAMPLE_LADDER)]
     for sm in ladder:
         if frames_left * per_frame_seconds(tref, sm, base) <= allowed:
             return sm
@@ -106,6 +107,7 @@ def main() -> int:
     base = int(os.getenv("CYCLES_SAMPLES_MAX") or project.get("cycles_samples", 32))
     governor = args.engine.startswith("cycles") and os.getenv("SAMPLES_GOVERNOR", "1") != "0"
     tref = None
+    ceiling = int(os.getenv("SAMPLES_GLOBAL") or 0)       # prepare Job সব Shard-এর জন্য একই মান বাছে → সব দৃশ্যের মান সমান
 
     for sid in scene_ids:
         name = f"done_scene_{sid:03d}.mp4"
@@ -129,7 +131,7 @@ def main() -> int:
                     tref = 0.0
                 shutil.rmtree(work / "calib_work", ignore_errors=True)
                 remaining = args.budget_hours - (time.time() - started) / 3600
-            samples = choose_samples(frames_left, remaining, tref, base) if tref else base
+            samples = choose_samples(frames_left, remaining, tref, base, ceiling) if tref else min(base, ceiling or base)
             env["CYCLES_SAMPLES_OVERRIDE"] = str(samples)
             est_h = frames_left * per_frame_seconds(tref, samples, base) / 3600 if tref else 0
             print(f"=== scene {sid}: samples {samples}/{base}; frames left in shard {frames_left}; predicted {est_h:.2f} h of {remaining:.2f} h left", flush=True)
