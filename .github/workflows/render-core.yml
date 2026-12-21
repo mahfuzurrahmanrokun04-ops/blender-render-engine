@@ -42,6 +42,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       engine: ${{ steps.engine.outputs.engine }}
+      samples: ${{ steps.plan.outputs.samples }}
       mode: ${{ steps.fetch.outputs.mode }}
       already_done: ${{ steps.fetch.outputs.already_done }}
     env:
@@ -109,7 +110,7 @@ jobs:
             echo 'matrix={"include":[{"shard":1,"scenes":""}]}' >> "$GITHUB_OUTPUT"
           else
             python -m render_server.plan_shards --package "$RUNNER_TEMP/job/package" --release-tag "$RELEASE_TAG" \
-              --shards "$SHARDS" --mode "$JOB_MODE"
+              --shards "$SHARDS" --mode "$JOB_MODE" --engine-report "$RUNNER_TEMP/engine/engine_report.json"
           fi
 
   render:
@@ -128,6 +129,7 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # ঐচ্ছিক: সিনের কোডে ছোট ভুল হলে নিজে ঠিক করার জন্য
       RELEASE_TAG: ${{ inputs.release_tag }}
       ENGINE: ${{ needs.prepare.outputs.engine }}
+      SAMPLES_GLOBAL: ${{ needs.prepare.outputs.samples }}
       SCENES: ${{ matrix.scenes }}
     steps:
       - uses: actions/checkout@v4
