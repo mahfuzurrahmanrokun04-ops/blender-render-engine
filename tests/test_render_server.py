@@ -141,5 +141,31 @@ class AutoShardTests(unittest.TestCase):
     def test_auto_shards(self):
         self.assertEqual(plan_shards.auto_shards(1), 1)
         self.assertEqual(plan_shards.auto_shards(18), 18)
-        self.assertEqual(plan_shards.auto_shards(22), 22)      # প্রতি সিনে একটি Job (একসাথে চলে max-parallel পর্যন্ত)
-        self.assertEqual(plan_shards.auto_shards(60), 30)      # ৩৬-এর বেশি হলে ২ সিন করে
+        self.assertEqual(plan_shards.auto_shards(22), 18)      # ২২ সিন → ১৮ ভারসাম্যপূর্ণ Job
+        self.assertEqual(plan_shards.auto_shards(60, cap=16), 16)
+
+
+class ShardMetadataTests(unittest.TestCase):
+    PLAN = {"scenes": [{"unit": i, "duration": d} for i, d in enumerate([6.4, 3.2, 8.0, 5.5, 4.1, 7.7, 2.9, 6.0, 5.2, 4.4, 9.1, 3.8, 6.6, 5.0, 4.9, 7.2, 3.3, 6.1, 5.8, 4.6, 8.4, 5.4], 1)]}
+
+    def test_22_scenes_into_18_balanced_shards_cover_every_frame_once(self):
+        m = plan_shards.build_matrix(self.PLAN, [], 18, 30)["include"]
+        self.assertEqual(len(m), 18)
+        seen = []
+        for row in m:
+            for part in row["frame_ranges"].split(";"):
+                sid, rng = part.split(":")
+                a, b = map(int, rng.split("-"))
+                seen.append((a, b))
+        seen.sort()
+        self.assertEqual(seen[0][0], 1)
+        for (a1, b1), (a2, b2) in zip(seen, seen[1:]):
+            self.assertEqual(a2, b1 + 1)                       # ফাঁক বা ওভারল্যাপ নেই
+        total_s = sum(s["duration"] for s in self.PLAN["scenes"])
+        self.assertAlmostEqual(seen[-1][1], round(total_s * 30), delta=2)
+
+    def test_done_scenes_are_skipped_and_few_scenes_do_not_create_empty_jobs(self):
+        plan = {"scenes": self.PLAN["scenes"][:5]}
+        m = plan_shards.build_matrix(plan, [1, 2], plan_shards.auto_shards(3), 30)["include"]
+        self.assertEqual(len(m), 3)
+        self.assertEqual(sorted(x for r in m for x in r["scenes"].split(",")), ["3", "4", "5"])
