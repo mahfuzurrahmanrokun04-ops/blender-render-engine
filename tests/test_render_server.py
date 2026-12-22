@@ -126,7 +126,10 @@ class PackageValidationTests(unittest.TestCase):
 
 class RetryWorkflowTests(unittest.TestCase):
     def test_attempt_chain_and_nonfatal_speed_trial(self):
-        import yaml
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest('PyYAML not installed')
         wf = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         core = yaml.safe_load((wf / "render-core.yml").read_text(encoding="utf-8"))
         jobs = core["jobs"]
