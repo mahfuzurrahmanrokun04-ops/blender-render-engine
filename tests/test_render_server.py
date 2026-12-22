@@ -109,6 +109,40 @@ class PackageValidationTests(unittest.TestCase):
             self.assertIn("possible secret", str(cm.exception))
             self.assertNotIn("AIza", str(cm.exception))
 
+    def test_duration_mismatch_is_rescaled_not_rejected(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d)
+            (d / "project.json").write_text(json.dumps({"width": 540, "height": 960, "fps": 30, "duration": 10.0}))
+            (d / "visual_plan.json").write_text(json.dumps({"scenes": [{"unit": 1, "duration": 3.0}, {"unit": 2, "duration": 4.0}]}))
+            (d / "scenes/scene_002.py").write_text("import bpy\n")
+            files = {p.relative_to(d).as_posix(): {"sha256": validate_package.sha256_file(p)} for p in d.rglob("*") if p.is_file() and p.name != "manifest.json"}
+            (d / "manifest.json").write_text(json.dumps({"job_id": "j", "scenes": [1, 2], "files": files}))
+            validate_package.validate(d)
+            plan = json.loads((d / "visual_plan.json").read_text())
+            self.assertAlmostEqual(sum(s["duration"] for s in plan["scenes"]), 10.0, places=2)
+            validate_package.validate(d)          # দ্বিতীয়বার যাচাইও পাস করে
+
+
+class RetryWorkflowTests(unittest.TestCase):
+    def test_attempt_chain_and_nonfatal_speed_trial(self):
+        import yaml
+        wf = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        core = yaml.safe_load((wf / "render-core.yml").read_text(encoding="utf-8"))
+        jobs = core["jobs"]
+        for n in (1, 2, 3):
+            self.assertEqual(jobs[f"attempt{n}"]["uses"], "./.github/workflows/render-shards.yml")
+        self.assertIn("attempt1", jobs["attempt2"]["needs"])
+        self.assertIn("attempt2", jobs["attempt3"]["needs"])
+        self.assertIn("attempt3", jobs["finish"]["needs"])
+        self.assertNotIn("attempt1", jobs["report-failure"]["needs"])
+        shards = yaml.safe_load((wf / "render-shards.yml").read_text(encoding="utf-8"))
+        self.assertFalse(shards["jobs"]["render"]["strategy"]["fail-fast"])
+        self.assertEqual(shards["jobs"]["render"]["strategy"]["max-parallel"], 18)
+        src = (Path(__file__).resolve().parents[1] / "render_server" / "detect_engine.py").read_text(encoding="utf-8")
+        self.assertIn("RENDER_SKIP_QC", src)
+        self.assertIn("except Exception", src.split("speed: Dict")[1].split("decision = decide")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

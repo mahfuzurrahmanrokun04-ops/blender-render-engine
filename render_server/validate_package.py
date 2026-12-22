@@ -65,8 +65,21 @@ def validate(package: Path) -> dict:
         if not project.get(key):
             errors.append(f"project.json missing {key}")
     total = sum(float(s.get("duration", 0)) for s in plan.get("scenes", []))
-    if project.get("duration") and abs(total - float(project["duration"])) > max(1.0, float(project["duration"]) * 0.03):
-        errors.append(f"scene durations add up to {total:.1f}s but the voice/video duration is {project['duration']}s")
+    if project.get("duration") and total > 0 and abs(total - float(project["duration"])) > 0.05:
+        # সময় না মিললে ভিডিও থামে না: ভয়েসই আসল মাপ, তাই সিনের সময় ভয়েসের সাথে সমানুপাতে মিলিয়ে নেওয়া হয়
+        voice = float(project["duration"])
+        scenes = plan["scenes"]
+        k = voice / total
+        acc = 0.0
+        for i, sc in enumerate(scenes):
+            d = round(float(sc.get("duration", 0)) * k, 3) if i < len(scenes) - 1 else round(voice - acc, 3)
+            sc["duration"] = max(0.1, d)
+            acc += sc["duration"]
+        (package / "visual_plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        if "visual_plan.json" in (manifest.get("files") or {}):       # একই ফোল্ডার আবার যাচাই হলে checksum যেন না ভাঙে
+            manifest["files"]["visual_plan.json"]["sha256"] = sha256_file(package / "visual_plan.json")
+            (package / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"WARNING: scene durations were {total:.2f}s but voice is {voice:.2f}s; rescaled scene durations to the voice (video continues)", flush=True)
     if (package / "voice" / "narration.wav").stat().st_size < 1000:
         errors.append("narration.wav is empty")
 

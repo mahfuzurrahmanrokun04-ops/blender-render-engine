@@ -181,13 +181,20 @@ def main() -> int:
             for b in names[i + 1:]:
                 trials[a].setdefault("diff_vs", {})[b] = image_diff(out.parent / trials[a]["image"], out.parent / trials[b]["image"])
 
-    if not trials and os.getenv("MEASURE_SPF", "1") == "1":      # প্রকৃত সিনের প্রতি-ফ্রেম সময় মাপা (সব Shard-এ একই মান বাছতে লাগে)
+    speed: Dict[str, Dict] = {}
+    if not trials and os.getenv("MEASURE_SPF", "1") == "1":      # প্রকৃত সিনের প্রতি-ফ্রেম সময় মাপা (শুধু তথ্য; ব্যর্থ হলে কিছুই থামে না)
+        os.environ["RENDER_SKIP_QC"] = "1"                       # মাপার সময় সিন-QC বন্ধ (৪ ফ্রেমে "কিছু নড়ছে না" ভুল ধরা পড়ত)
         for eng in ("cycles-cpu", "cycles-gpu"):
             if eng in probes and probes[eng].get("ok"):
-                trials[eng] = scene_trial(orch, blender, runner, package, work, eng, first, int(os.getenv("COMPARE_FRAMES", "4")), out.parent)
-                print("speed trial", eng, json.dumps({k: trials[eng].get(k) for k in ("ok", "seconds", "seconds_per_frame", "error")}), flush=True)
+                try:
+                    speed[eng] = scene_trial(orch, blender, runner, package, work, eng, first, int(os.getenv("COMPARE_FRAMES", "4")), out.parent)
+                except Exception as exc:                          # noqa: BLE001
+                    speed[eng] = {"ok": False, "error": str(exc)[:300]}
+                print("speed trial", eng, json.dumps({k: speed[eng].get(k) for k in ("ok", "seconds", "seconds_per_frame", "error")}), flush=True)
+        os.environ.pop("RENDER_SKIP_QC", None)
+        trials.update({k: v for k, v in speed.items() if v.get("ok")})   # শুধু সফল মাপ রিপোর্টে যায়; ব্যর্থ মাপ ইঞ্জিন বাতিল করে না
     decision = decide(hw, forced, probes, trials)
-    report = {"blender": version, "hardware": hw, "policy": forced or "auto", "probes": probes, "scene_trials": trials, **decision}
+    report = {"blender": version, "hardware": hw, "policy": forced or "auto", "probes": probes, "scene_trials": {**trials, **{k: v for k, v in speed.items() if not v.get("ok")}}, **decision}
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     ghapi.set_output("engine", decision["engine"])
     print(f"ENGINE CHOSEN: {decision['engine']} — {decision['reason']}", flush=True)

@@ -46,6 +46,8 @@ def calibrate(orch, blender: str, package: Path, work: Path, sid: int, engine: s
     runner = package / "runtime" / "blender_runner.py"
     env_old = os.environ.get("CYCLES_SAMPLES_OVERRIDE")
     os.environ["CYCLES_SAMPLES_OVERRIDE"] = str(base)
+    skip_old = os.environ.get("RENDER_SKIP_QC")
+    os.environ["RENDER_SKIP_QC"] = "1"                # মাপার সময় সিন-QC নয় (২ ফ্রেমে "কিছু নড়ছে না" ভুল ধরা পড়ত)
     try:
         times = {}
         for n in (2, 5):
@@ -60,6 +62,10 @@ def calibrate(orch, blender: str, package: Path, work: Path, sid: int, engine: s
         print(f"calibration: scene {sid}: 2 frames {times[2]:.0f}s, 5 frames {times[5]:.0f}s -> ~{per:.1f} s/frame at {base} samples", flush=True)
         return per
     finally:
+        if skip_old is None:
+            os.environ.pop("RENDER_SKIP_QC", None)
+        else:
+            os.environ["RENDER_SKIP_QC"] = skip_old
         if env_old is None:
             os.environ.pop("CYCLES_SAMPLES_OVERRIDE", None)
         else:
