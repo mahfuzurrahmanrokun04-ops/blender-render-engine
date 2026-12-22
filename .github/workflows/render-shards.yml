@@ -1,0 +1,156 @@
+name: Render shards (one attempt)
+
+# render-core.yml এটাকে ১ম, ২য় ও ৩য় চেষ্টা হিসেবে ডাকে। প্রতিটি চেষ্টা শুধু সেই সিনগুলো রেন্ডার করে যেগুলোর done_scene_NNN.mp4 এখনো Release-এ নেই,
+# তাই কোনো Job ফেল/বন্ধ হলে শুধু সেই Job-এর বাকি কাজ আবার শুরু হয়; যা শেষ হয়েছে তা আর রেন্ডার হয় না।
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      engine:
+        type: string
+        required: true
+      samples:
+        type: string
+        default: "0"
+      shards:
+        type: string
+        default: "18"
+      attempt:
+        type: string
+        default: "1"
+    secrets:
+      PRIVATE_REPO:
+        required: true
+      PRIVATE_REPO_TOKEN:
+        required: true
+      GEMINI_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_VERSION: "5.3.0"
+  PYTHONUNBUFFERED: "1"
+  SCENE_TIMEOUT_SECONDS: "19000"
+  MAX_REPAIR_ROUNDS: "2"
+  RENDER_FPS_STEP: "2"             # ১৫ fps-এ রেন্ডার, ৩০ fps-এ আউটপুট ("1" দিলে প্রতি ফ্রেম রেন্ডার)
+  RENDER_QC_MODE: "lenient"        # সিন-QC সমস্যায় ভিডিও থামে না (সতর্কতা + মেরামত/fallback সিন)
+
+jobs:
+  plan:
+    name: Plan attempt ${{ inputs.attempt }} (only unfinished scenes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      samples: ${{ steps.cap.outputs.samples }}
+      todo: ${{ steps.cap.outputs.todo }}
+    env:
+      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SHARDS: ${{ inputs.shards }}
+      SAMPLES_IN: ${{ inputs.samples }}
+      ATTEMPT: ${{ inputs.attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Download package (private) and verify
+        run: python -m render_server.fetch_package --release-tag "$RELEASE_TAG" --out "$RUNNER_TEMP/job"
+      - name: Plan shards for scenes that are still missing
+        id: plan
+        run: python -m render_server.plan_shards --package "$RUNNER_TEMP/job/package" --release-tag "$RELEASE_TAG" --shards "$SHARDS" --mode main
+      - name: Samples for this attempt and whether anything is left
+        id: cap
+        env:
+          MATRIX: ${{ steps.plan.outputs.matrix }}
+        run: |
+          python - <<'PY'
+          import json, os
+          m = json.loads(os.environ["MATRIX"])
+          todo = any(r.get("scenes") for r in m["include"])
+          s = int(os.environ.get("SAMPLES_IN") or 0)
+          a = int(os.environ.get("ATTEMPT") or 1)
+          # ২য়/৩য় চেষ্টা: আগের চেষ্টা সময়ে কুলোয়নি ধরে নিয়ে samples কমিয়ে রেন্ডার, যাতে অবশ্যই শেষ হয় (ভিডিও থামে না)
+          cap = {1: 0, 2: 16, 3: 8}.get(a, 8)
+          if cap and (s == 0 or s > cap):
+              s = cap
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"samples={s}\ntodo={'true' if todo else 'false'}\n")
+          print("attempt", a, "todo", todo, "samples", s)
+          PY
+
+  render:
+    name: Render shard ${{ matrix.shard }}
+    needs: plan
+    if: needs.plan.outputs.todo == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # ঐচ্ছিক: সিনের কোডে ছোট ভুল হলে নিজে ঠিক করার জন্য
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      ENGINE: ${{ inputs.engine }}
+      SAMPLES_GLOBAL: ${{ needs.plan.outputs.samples }}
+      SCENES: ${{ matrix.scenes }}
+      RENDER_ATTEMPT: ${{ inputs.attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: System packages
+        if: matrix.scenes != ''
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+              ffmpeg xvfb libxi6 libxrender1 libgl1 libgl1-mesa-dri libegl1 libxxf86vm1 libxfixes3 libxrandr2 \
+              libxkbcommon0 libsm6 libxinerama1 libxcursor1 mesa-vulkan-drivers \
+              fonts-noto-core fonts-noto-extra libraqm0 libfribidi0 && break
+            sleep 15
+          done
+          fc-cache -f
+
+      - name: Python packages
+        if: matrix.scenes != ''
+        run: pip install -r requirements.txt
+
+      - name: Download package again (each job fetches it privately; nothing is shared through public artifacts)
+        if: matrix.scenes != ''
+        run: python -m render_server.fetch_package --release-tag "$RELEASE_TAG" --out "$RUNNER_TEMP/job"
+
+      - name: Restore Blender cache
+        if: matrix.scenes != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/blender-cache
+          key: blender-5.3.0-linux-x64
+
+      - name: Install official Blender
+        if: matrix.scenes != ''
+        run: python -m render_server.install_blender --dest ~/blender-cache
+
+      - name: Render scenes of this shard with Blender, upload each finished scene
+        if: matrix.scenes != ''
+        run: |
+          python -m render_server.render_shard --blender "$BLENDER_EXE" --package "$RUNNER_TEMP/job/package" \
+            --scenes "$SCENES" --engine "$ENGINE" --work "$RUNNER_TEMP/render" --release-tag "$RELEASE_TAG"

@@ -33,6 +33,8 @@ env:
   PYTHONUNBUFFERED: "1"
   SCENE_TIMEOUT_SECONDS: "19000"   # render_shard.py প্রতি সিনের আসল সময়-সীমা নিজে বসায়; এটা শুধু ভরসার মান
   MAX_REPAIR_ROUNDS: "2"
+  RENDER_FPS_STEP: "2"             # ১৫ fps-এ রেন্ডার, ৩০ fps-এ আউটপুট ("1" দিলে প্রতি ফ্রেম রেন্ডার)
+  RENDER_QC_MODE: "lenient"        # সিন-QC সমস্যায় ভিডিও থামে না (সতর্কতা + মেরামত/fallback সিন)
 
 jobs:
   prepare:
@@ -113,75 +115,50 @@ jobs:
               --shards "$SHARDS" --mode "$JOB_MODE" --engine-report "$RUNNER_TEMP/engine/engine_report.json"
           fi
 
-  render:
-    name: Render shard ${{ matrix.shard }}
+  attempt1:
+    name: Render attempt 1
     needs: prepare
     if: needs.prepare.outputs.already_done != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 345
-    strategy:
-      fail-fast: false
-      max-parallel: 18
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    env:
-      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
-      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # ঐচ্ছিক: সিনের কোডে ছোট ভুল হলে নিজে ঠিক করার জন্য
-      RELEASE_TAG: ${{ inputs.release_tag }}
-      ENGINE: ${{ needs.prepare.outputs.engine }}
-      SAMPLES_GLOBAL: ${{ needs.prepare.outputs.samples }}
-      SCENES: ${{ matrix.scenes }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+    uses: ./.github/workflows/render-shards.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+      engine: ${{ needs.prepare.outputs.engine }}
+      samples: ${{ needs.prepare.outputs.samples }}
+      shards: ${{ inputs.shards }}
+      attempt: "1"
+    secrets: inherit
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
+  attempt2:
+    name: Render attempt 2 (restarts only what is unfinished)
+    needs: [prepare, attempt1]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.already_done != 'true' && needs.attempt1.result != 'success' && needs.attempt1.result != 'skipped' }}
+    uses: ./.github/workflows/render-shards.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+      engine: ${{ needs.prepare.outputs.engine }}
+      samples: ${{ needs.prepare.outputs.samples }}
+      shards: ${{ inputs.shards }}
+      attempt: "2"
+    secrets: inherit
 
-      - name: System packages
-        if: matrix.scenes != ''
-        run: |
-          for i in 1 2 3; do
-            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-              ffmpeg xvfb libxi6 libxrender1 libgl1 libgl1-mesa-dri libegl1 libxxf86vm1 libxfixes3 libxrandr2 \
-              libxkbcommon0 libsm6 libxinerama1 libxcursor1 mesa-vulkan-drivers \
-              fonts-noto-core fonts-noto-extra libraqm0 libfribidi0 && break
-            sleep 15
-          done
-          fc-cache -f
-
-      - name: Python packages
-        if: matrix.scenes != ''
-        run: pip install -r requirements.txt
-
-      - name: Download package again (each job fetches it privately; nothing is shared through public artifacts)
-        if: matrix.scenes != ''
-        run: python -m render_server.fetch_package --release-tag "$RELEASE_TAG" --out "$RUNNER_TEMP/job"
-
-      - name: Restore Blender cache
-        if: matrix.scenes != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/blender-cache
-          key: blender-5.3.0-linux-x64
-
-      - name: Install official Blender
-        if: matrix.scenes != ''
-        run: python -m render_server.install_blender --dest ~/blender-cache
-
-      - name: Render scenes of this shard with Blender, upload each finished scene
-        if: matrix.scenes != ''
-        run: |
-          python -m render_server.render_shard --blender "$BLENDER_EXE" --package "$RUNNER_TEMP/job/package" \
-            --scenes "$SCENES" --engine "$ENGINE" --work "$RUNNER_TEMP/render" --release-tag "$RELEASE_TAG"
+  attempt3:
+    name: Render attempt 3 (restarts only what is unfinished)
+    needs: [prepare, attempt2]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.already_done != 'true' && needs.attempt2.result != 'success' && needs.attempt2.result != 'skipped' }}
+    uses: ./.github/workflows/render-shards.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+      engine: ${{ needs.prepare.outputs.engine }}
+      samples: ${{ needs.prepare.outputs.samples }}
+      shards: ${{ inputs.shards }}
+      attempt: "3"
+    secrets: inherit
 
   finish:
     name: Assemble final MP4 and send it back
-    needs: [prepare, render]
-    if: needs.prepare.outputs.already_done != 'true' && needs.render.result == 'success'
+    needs: [prepare, attempt1, attempt2, attempt3]
+    # ৩ চেষ্টার পরও কোনো সিন বাকি থাকলে finish নিজেই পরিষ্কার বার্তায় থামে; না থাকলে (কোনো এক চেষ্টা ব্যর্থ হলেও) ভিডিও জোড়া লাগে
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.already_done != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -218,8 +195,8 @@ jobs:
 
   report-failure:
     name: Save failure note
-    needs: [prepare, render, finish]
-    if: failure()
+    needs: [prepare, finish]
+    if: ${{ !cancelled() && (needs.prepare.result == 'failure' || needs.finish.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -234,4 +211,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
-      - run: python -m render_server.report_failure --release-tag "$RELEASE_TAG" --stage "prepare/render/finish"
+      - run: python -m render_server.report_failure --release-tag "$RELEASE_TAG" --stage "prepare/finish"
