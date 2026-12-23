@@ -27,6 +27,8 @@ on:
         required: true
       GEMINI_API_KEY:
         required: false
+      GROQ_API_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -35,7 +37,7 @@ env:
   BLENDER_VERSION: "5.3.0"
   PYTHONUNBUFFERED: "1"
   SCENE_TIMEOUT_SECONDS: "19000"
-  MAX_REPAIR_ROUNDS: "2"
+  MAX_REPAIR_ROUNDS: "3"
   RENDER_FPS_STEP: "2"             # ১৫ fps-এ রেন্ডার, ৩০ fps-এ আউটপুট ("1" দিলে প্রতি ফ্রেম রেন্ডার)
   RENDER_QC_MODE: "lenient"        # সিন-QC সমস্যায় ভিডিও থামে না (সতর্কতা + মেরামত/fallback সিন)
 
@@ -102,7 +104,8 @@ jobs:
     env:
       PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
       PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # ঐচ্ছিক: সিনের কোডে ছোট ভুল হলে নিজে ঠিক করার জন্য
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # সিন ঠিকমতো না হলে মেরামত: আগে Groq, না পারলে Gemini
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       ENGINE: ${{ inputs.engine }}
       SAMPLES_GLOBAL: ${{ needs.plan.outputs.samples }}
