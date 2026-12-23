@@ -59,6 +59,9 @@ def calibrate(orch, blender: str, package: Path, work: Path, sid: int, engine: s
         per = (times[5] - times[2]) / 3.0
         if per <= 0.2:                      # মাপ অস্বাভাবিক হলে মোটা হিসাব
             per = times[5] / 5.0
+        if per < 2.0:                       # ১০৮০×১৯২০ Cycles-এ এত কম অসম্ভব: সিনটি আসলে রেন্ডারই হয়নি (ব্যর্থ) → নিরাপদ ডিফল্ট
+            per = float(os.getenv("DEFAULT_TREF", "45"))
+            print(f"calibration unreliable (scene did not render); using safe default {per:.0f} s/frame", flush=True)
         print(f"calibration: scene {sid}: 2 frames {times[2]:.0f}s, 5 frames {times[5]:.0f}s -> ~{per:.1f} s/frame at {base} samples", flush=True)
         return per
     finally:
