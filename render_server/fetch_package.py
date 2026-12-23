@@ -10,6 +10,7 @@ GITHUB_OUTPUT      → mode, job_id, already_done
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import sys
@@ -28,6 +29,31 @@ def safe_extract(zip_path: Path, dest: Path) -> None:
             if dest not in target.parents and target != dest:
                 raise RuntimeError(f"Unsafe path inside package: {member.filename}")
         zf.extractall(dest)
+
+
+def apply_reviewed_scenes(package: Path, manifest: dict, assets: dict, token: str) -> int:
+    """যাচাই ধাপে নতুন করে লেখা সিন-কোড (repaired_scene_NNN.py) প্যাকেজে বসায়। নিরাপত্তা-যাচাই পাস না করলে পুরোনোটাই থাকে।"""
+    spec = importlib.util.spec_from_file_location("pkg_scene_validate", package / "runtime" / "scene_validate.py")
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    applied = 0
+    for sid in manifest.get("scenes", []):
+        name = f"repaired_scene_{int(sid):03d}.py"
+        if name not in assets:
+            continue
+        tmp = package / (name + ".download")
+        try:
+            ghapi.download_asset(assets[name], tmp, token)
+            if tmp.stat().st_size > 200_000:
+                raise ValueError("file too large")
+            code = checker.validate_python(tmp.read_text(encoding="utf-8"))
+            (package / "scenes" / f"scene_{int(sid):03d}.py").write_text(code.rstrip() + "\n", encoding="utf-8")
+            applied += 1
+        except Exception as exc:
+            print(f"scene {sid}: reviewed code not used ({str(exc)[:200]})")
+        finally:
+            tmp.unlink(missing_ok=True)
+    return applied
 
 
 def main() -> int:
@@ -75,6 +101,9 @@ def main() -> int:
     manifest = validate(package)
     if manifest.get("job_id") != job.get("job_id"):
         raise SystemExit("Package job_id does not match job.json. Render stopped.")
+    applied = apply_reviewed_scenes(package, manifest, assets, token)
+    if applied:
+        print(f"Using reviewed code for {applied} scene(s)")
     print(f"Package OK: job {job.get('job_id')} | mode={job.get('mode')} | scenes={len(manifest.get('scenes', []))} | "
           f"{len(manifest.get('files', {}))} files verified against manifest checksums")
     return 0

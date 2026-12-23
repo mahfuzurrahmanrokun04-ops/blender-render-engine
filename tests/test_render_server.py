@@ -124,6 +124,27 @@ class PackageValidationTests(unittest.TestCase):
             validate_package.validate(d)          # দ্বিতীয়বার যাচাইও পাস করে
 
 
+class ReviewOverlayTests(unittest.TestCase):
+    def test_good_reviewed_code_is_applied_and_unsafe_code_is_ignored(self):
+        from render_server import fetch_package
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "runtime").mkdir()
+            (d / "scenes").mkdir()
+            (d / "runtime" / "scene_validate.py").write_text(
+                "def validate_python(code):\n    if 'import os' in code:\n        raise ValueError('unsafe')\n    return code\n")
+            for i in (1, 2):
+                (d / "scenes" / f"scene_{i:03d}.py").write_text("old\n")
+            new = {"repaired_scene_001.py": "new = 1", "repaired_scene_002.py": "import os"}
+            def fake(asset, dest, token):
+                Path(dest).write_text(new[asset])
+            with mock.patch.object(fetch_package.ghapi, "download_asset", fake):
+                n = fetch_package.apply_reviewed_scenes(d, {"scenes": [1, 2]}, {k: k for k in new}, "t")
+            self.assertEqual(n, 1)
+            self.assertEqual((d / "scenes" / "scene_001.py").read_text(), "new = 1\n")
+            self.assertEqual((d / "scenes" / "scene_002.py").read_text(), "old\n")
+
+
 class RetryWorkflowTests(unittest.TestCase):
     def test_attempt_chain_and_nonfatal_speed_trial(self):
         try:
@@ -135,6 +156,8 @@ class RetryWorkflowTests(unittest.TestCase):
         jobs = core["jobs"]
         for n in (1, 2, 3):
             self.assertEqual(jobs[f"attempt{n}"]["uses"], "./.github/workflows/render-shards.yml")
+        self.assertIn("review", jobs["attempt1"]["needs"])
+        self.assertTrue(jobs["review"]["continue-on-error"])
         self.assertIn("attempt1", jobs["attempt2"]["needs"])
         self.assertIn("attempt2", jobs["attempt3"]["needs"])
         self.assertIn("attempt3", jobs["finish"]["needs"])
