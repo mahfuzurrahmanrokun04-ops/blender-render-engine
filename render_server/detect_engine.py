@@ -118,6 +118,10 @@ def decide(hw: Dict, policy: str, probes: Dict[str, Dict], trials: Dict[str, Dic
             raise RuntimeError(f"Forced engine '{policy}' did not pass its test: {probes.get(policy)} {trials.get(policy)}")
         return {"engine": policy, "reason": f"forced by input ({policy})"}
     if not hw.get("gpu"):
+        # একই সিনে মাপা সময়ে Eevee অন্তত ১৫% দ্রুত হলে Eevee; নাহলে Cycles
+        e, c = trials.get("eevee", {}), trials.get("cycles-cpu", {})
+        if ok("eevee") and e.get("ok") and c.get("ok") and e.get("seconds", 1e9) <= 0.85 * c.get("seconds", 0):
+            return {"engine": "eevee", "reason": f"Eevee was faster on the same scene ({e['seconds']}s vs Cycles {c['seconds']}s)"}
         if ok("cycles-cpu"):
             return {"engine": "cycles-cpu", "reason": "no dedicated GPU: Cycles CPU is the main path (Eevee is never forced without a GPU)"}
         if ok("eevee"):
@@ -157,7 +161,7 @@ def main() -> int:
     first = int(plan["scenes"][0]["unit"])
 
     forced = args.policy if args.policy != "auto" else ""
-    candidates: List[str] = [forced] if forced else (["eevee", "cycles-gpu", "cycles-cpu"] if hw.get("gpu") else ["cycles-cpu"])
+    candidates: List[str] = [forced] if forced else (["eevee", "cycles-gpu", "cycles-cpu"] if hw.get("gpu") else ["cycles-cpu", "eevee"])
     if args.compare == "1" and "eevee" not in candidates:
         candidates.append("eevee")                      # GPU ছাড়া: শুধু তুলনার জন্য মাপা হয়, নির্বাচিত হয় না
     if "cycles-cpu" not in candidates and not forced:
@@ -184,7 +188,7 @@ def main() -> int:
     speed: Dict[str, Dict] = {}
     if not trials and os.getenv("MEASURE_SPF", "1") == "1":      # প্রকৃত সিনের প্রতি-ফ্রেম সময় মাপা (শুধু তথ্য; ব্যর্থ হলে কিছুই থামে না)
         os.environ["RENDER_SKIP_QC"] = "1"                       # মাপার সময় সিন-QC বন্ধ (৪ ফ্রেমে "কিছু নড়ছে না" ভুল ধরা পড়ত)
-        for eng in ("cycles-cpu", "cycles-gpu"):
+        for eng in ("cycles-cpu", "cycles-gpu", "eevee"):
             if eng in probes and probes[eng].get("ok"):
                 try:
                     speed[eng] = scene_trial(orch, blender, runner, package, work, eng, first, int(os.getenv("COMPARE_FRAMES", "4")), out.parent)

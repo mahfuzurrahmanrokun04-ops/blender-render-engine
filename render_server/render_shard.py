@@ -111,6 +111,9 @@ def main() -> int:
     # --- সময়ের নিয়ন্ত্রণ: প্রতিটি সিনের আগে হিসাব করে samples ঠিক করা, যাতে ৬ ঘণ্টার Job-সীমার মধ্যে সব সিন শেষ হয় ---
     project = json.loads((package / "project.json").read_text(encoding="utf-8"))
     plan = json.loads((package / "visual_plan.json").read_text(encoding="utf-8"))
+    if args.engine == "eevee" and int(os.getenv("RENDER_ATTEMPT", "1") or 1) >= 2:
+        args.engine = "cycles-cpu"       # Eevee-তে প্রথম চেষ্টায় শেষ না হলে পরের চেষ্টা Cycles-এ (samples নিজে নিয়ন্ত্রণ করে)
+        print("retry attempt: switching from Eevee to Cycles CPU", flush=True)
     orch = import_orchestrate(package)
     frames_for = orch.compute_frames(plan, int(project.get("fps", 30)))
     base = int(os.getenv("CYCLES_SAMPLES_MAX") or project.get("cycles_samples", 32))

@@ -145,6 +145,16 @@ class ReviewOverlayTests(unittest.TestCase):
             self.assertEqual((d / "scenes" / "scene_002.py").read_text(), "old\n")
 
 
+class EngineChoiceTests(unittest.TestCase):
+    def test_eevee_only_when_clearly_faster_without_gpu(self):
+        from render_server.detect_engine import decide
+        probes = {"eevee": {"ok": True}, "cycles-cpu": {"ok": True}}
+        pick = lambda e, c: decide({}, "", probes, {"eevee": {"ok": True, "seconds": e}, "cycles-cpu": {"ok": True, "seconds": c}})["engine"]
+        self.assertEqual(pick(200, 340), "eevee")
+        self.assertEqual(pick(330, 340), "cycles-cpu")
+        self.assertEqual(decide({}, "", probes, {})["engine"], "cycles-cpu")
+
+
 class RetryWorkflowTests(unittest.TestCase):
     def test_attempt_chain_and_nonfatal_speed_trial(self):
         try:
