@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from . import ghapi
+from .common import import_orchestrate
 
 
 def ffprobe_streams(path: Path) -> dict:
@@ -25,6 +26,27 @@ def ffprobe_streams(path: Path) -> dict:
     if p.returncode:
         raise RuntimeError("ffprobe failed: " + (p.stderr or "")[-500:])
     return json.loads(p.stdout)
+
+
+def fill_missing(package: Path, plan: dict, scenes: Path, missing: list) -> list:
+    """৩ বার চেষ্টার পরও অল্প কিছু সিন বাকি থাকলে (সর্বোচ্চ চার ভাগের এক ভাগ) পাশের সিনের ভিডিও দিয়ে সময়টা ভরা হয়,
+    যাতে পুরো ভিডিও আটকে না যায়। বেশি বাকি থাকলে আগের মতোই থামে।"""
+    order = [int(s["unit"]) for s in plan["scenes"]]
+    have = [i for i in order if i not in missing]
+    if not have or len(missing) > max(1, len(order) // 4):
+        return missing
+    orch = import_orchestrate(package)
+    fps = int(json.loads((package / "project.json").read_text(encoding="utf-8")).get("fps", 30))
+    frames = orch.compute_frames(plan, fps)
+    for sid in missing:
+        other = min(have, key=lambda o: (abs(order.index(o) - order.index(sid)), o > sid))
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-i", str(scenes / f"scene_{other:03d}.mp4"),
+                        "-frames:v", str(int(frames[sid])), "-r", str(fps), "-an", "-c:v", "libx264", "-preset", "veryfast",
+                        "-crf", "17", "-pix_fmt", "yuv420p", str(scenes / f"scene_{sid:03d}.mp4")], check=True, timeout=1800)
+        msg = f"WARNING: scene {sid} never rendered; its time is filled with the visuals of scene {other}"
+        print(msg, flush=True)
+        ghapi.summary("### " + msg)
+    return []
 
 
 def build_test_report(job: dict, verification: dict, video: Path, engine_report: dict, thumb: Path) -> dict:
@@ -99,6 +121,8 @@ def main() -> int:
             missing.append(sid)
             continue
         ghapi.download_asset(a, scenes / f"scene_{sid:03d}.mp4", token)
+    if missing:
+        missing = fill_missing(package, plan, scenes, missing)
     if missing:
         raise SystemExit(f"Scenes not rendered yet: {missing}. Run the render workflow again with the same release tag (finished scenes are kept).")
 

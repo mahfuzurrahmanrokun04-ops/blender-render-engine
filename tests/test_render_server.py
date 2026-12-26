@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 import tempfile
@@ -150,7 +151,9 @@ class EngineChoiceTests(unittest.TestCase):
         from render_server.detect_engine import decide
         probes = {"eevee": {"ok": True}, "cycles-cpu": {"ok": True}}
         pick = lambda e, c: decide({}, "", probes, {"eevee": {"ok": True, "seconds": e}, "cycles-cpu": {"ok": True, "seconds": c}})["engine"]
-        self.assertEqual(pick(200, 340), "eevee")
+        self.assertEqual(pick(200, 340), "cycles-cpu")            # GPU ছাড়া Eevee আর ডিফল্ট নয় (crash করত)
+        with mock.patch.dict(os.environ, {"ALLOW_EEVEE_CPU": "1"}):
+            self.assertEqual(pick(200, 340), "eevee")
         self.assertEqual(pick(330, 340), "cycles-cpu")
         self.assertEqual(decide({}, "", probes, {})["engine"], "cycles-cpu")
 

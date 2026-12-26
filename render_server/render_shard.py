@@ -114,10 +114,14 @@ def main() -> int:
     if args.engine == "eevee" and int(os.getenv("RENDER_ATTEMPT", "1") or 1) >= 2:
         args.engine = "cycles-cpu"       # Eevee-তে প্রথম চেষ্টায় শেষ না হলে পরের চেষ্টা Cycles-এ (samples নিজে নিয়ন্ত্রণ করে)
         print("retry attempt: switching from Eevee to Cycles CPU", flush=True)
+    gpu = bool(shutil.which("nvidia-smi"))
+    if args.engine == "eevee" and not gpu:
+        args.engine = "cycles-cpu"       # GPU ছাড়া Eevee ঘণ্টাখানেক পরে crash করে সময় নষ্ট করে
+        print("no GPU: using Cycles CPU instead of Eevee", flush=True)
     orch = import_orchestrate(package)
     frames_for = orch.compute_frames(plan, int(project.get("fps", 30)))
     base = int(os.getenv("CYCLES_SAMPLES_MAX") or project.get("cycles_samples", 32))
-    governor = args.engine.startswith("cycles") and os.getenv("SAMPLES_GOVERNOR", "1") != "0"
+    governor = args.engine.startswith("cycles") and os.getenv("SAMPLES_GOVERNOR", "0") != "0"      # এখন প্রতিটি সিন নিজেই সময় মেপে মান ঠিক করে
     tref = None
     ceiling = int(os.getenv("SAMPLES_GLOBAL") or 0)       # prepare Job সব Shard-এর জন্য একই মান বাছে → সব দৃশ্যের মান সমান
 
@@ -147,6 +151,10 @@ def main() -> int:
             env["CYCLES_SAMPLES_OVERRIDE"] = str(samples)
             est_h = frames_left * per_frame_seconds(tref, samples, base) / 3600 if tref else 0
             print(f"=== scene {sid}: samples {samples}/{base}; frames left in shard {frames_left}; predicted {est_h:.2f} h of {remaining:.2f} h left", flush=True)
+        # এই সিনের ভাগের সময়: বাকি সিনগুলোর ফ্রেম অনুপাতে, যাতে একটা সিন অন্যদের সময় খেয়ে না ফেলে
+        left_frames = sum(frames_for.get(x, 0) for x in scene_ids if x >= sid) or 1
+        share = remaining * 3600 * 0.8 * frames_for.get(sid, 1) / left_frames
+        env["SCENE_BUDGET_SECONDS"] = str(int(max(300, min(share, 2400))))
         cmd = [sys.executable, str(package / "runtime" / "orchestrate.py"), "--blender", blender, "--package", str(package),
                "--work", str(work / "render_work"), "--scenes-out", str(out), "--engine", args.engine,
                "--only", str(sid), "--deadline-hours", f"{remaining:.3f}",

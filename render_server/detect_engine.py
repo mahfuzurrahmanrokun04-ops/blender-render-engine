@@ -120,7 +120,8 @@ def decide(hw: Dict, policy: str, probes: Dict[str, Dict], trials: Dict[str, Dic
     if not hw.get("gpu"):
         # একই সিনে মাপা সময়ে Eevee অন্তত ১৫% দ্রুত হলে Eevee; নাহলে Cycles
         e, c = trials.get("eevee", {}), trials.get("cycles-cpu", {})
-        if ok("eevee") and e.get("ok") and c.get("ok") and e.get("seconds", 1e9) <= 0.85 * c.get("seconds", 0):
+        # ছোট পরীক্ষায় Eevee দ্রুত দেখালেও আসল সিনে GPU ছাড়া crash করেছে, তাই শুধু অনুমতি দিলে ব্যবহার
+        if os.getenv("ALLOW_EEVEE_CPU", "0") == "1" and ok("eevee") and e.get("ok") and c.get("ok") and e.get("seconds", 1e9) <= 0.85 * c.get("seconds", 0):
             return {"engine": "eevee", "reason": f"Eevee was faster on the same scene ({e['seconds']}s vs Cycles {c['seconds']}s)"}
         if ok("cycles-cpu"):
             return {"engine": "cycles-cpu", "reason": "no dedicated GPU: Cycles CPU is the main path (Eevee is never forced without a GPU)"}
